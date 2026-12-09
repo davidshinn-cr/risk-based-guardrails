@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Risk-Based Guardrails Retirement Calculator</title>
 <style>
 :root {
@@ -34,8 +34,11 @@ header h1 { font-size: 16px; margin: 0 12px 0 0; font-weight: 650; }
 .spacer { flex: 1; }
 button.btn { border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
 button.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-main { display: grid; grid-template-columns: 340px 1fr; gap: 0; min-height: calc(100vh - 52px); }
-aside { border-right: 1px solid var(--border); background: var(--surface-1); padding: 10px 14px 40px; overflow-y: auto; max-height: calc(100vh - 52px); position: sticky; top: 52px; }
+main { display: grid; grid-template-columns: 340px 1fr; gap: 0; min-height: calc(100vh - 52px); min-height: calc(100dvh - 52px); }
+aside { border-right: 1px solid var(--border); background: var(--surface-1); padding: 10px 14px 40px; overflow-y: auto; max-height: calc(100vh - 52px); max-height: calc(100dvh - 52px); position: sticky; top: 52px; }
+.mobile-only { display: none; }
+.drawer-head { display: none; }
+#scrim { display: none; }
 fieldset { border: none; margin: 0 0 6px; padding: 0; }
 legend { font-weight: 650; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-secondary); padding: 10px 0 4px; }
 .row { display: grid; grid-template-columns: 1fr 120px; align-items: center; gap: 8px; margin: 3px 0; }
@@ -54,6 +57,7 @@ section.out { padding: 16px 22px 60px; overflow-x: hidden; }
 .card h3 { margin: 0 0 2px; font-size: 14px; font-weight: 650; }
 .card .sub { color: var(--text-secondary); font-size: 12.5px; margin: 0 0 8px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid2 > * { min-width: 0; }
 @media (max-width: 1250px) { .grid2 { grid-template-columns: 1fr; } }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; font-size: 13px; }
 th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
@@ -73,6 +77,40 @@ th { color: var(--text-secondary); font-weight: 600; font-size: 12px; }
 .pill.up { color: var(--good); } .pill.down { color: var(--critical); } .pill.init { color: var(--accent-ink); }
 details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; margin: 6px 0; }
 .modehdr { font-size: 13px; font-weight: 650; color: var(--text-secondary); margin: 18px 0 0; text-transform: uppercase; letter-spacing: .04em; }
+.tw { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.hit { touch-action: pan-y pinch-zoom; }
+
+/* ---------- small screens (phones, e.g. iPhone 16 Pro Max at 440px) ---------- */
+@media (max-width: 820px) {
+  body { padding-bottom: env(safe-area-inset-bottom); }
+  header { position: static; gap: 8px; padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); padding-top: max(8px, env(safe-area-inset-top)); }
+  header h1 { font-size: 15px; flex: 1 0 100%; margin: 0; }
+  .tabs { flex: 1 0 100%; overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button { white-space: nowrap; padding: 9px 12px; }
+  button.btn { padding: 9px 12px; }
+  .mobile-only { display: inline-block; }
+  .spacer { display: none; }
+  #status { flex: 1 0 100%; order: 10; min-height: 0; }
+  #status:empty { display: none; }
+  main { display: block; min-height: 0; }
+  aside { position: fixed; top: 0; bottom: 0; left: 0; width: min(92vw, 380px); max-height: none; z-index: 20; transform: translateX(-100%); transition: transform .2s ease, visibility .2s; border-right: 1px solid var(--border); box-shadow: 0 0 24px rgba(0,0,0,.2); padding: 0 14px calc(40px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); visibility: hidden; overscroll-behavior: contain; }
+  aside.open { transform: none; visibility: visible; transition-property: transform; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; background: var(--surface-1); padding: max(10px, env(safe-area-inset-top)) 0 8px; border-bottom: 1px solid var(--border); z-index: 1; }
+  .drawer-head b { font-size: 15px; }
+  #scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 19; }
+  #scrim.open { display: block; }
+  input, select { font-size: 16px; padding: 8px; }
+  .row { grid-template-columns: 1fr 130px; }
+  section.out { padding: 12px max(12px, env(safe-area-inset-right)) 48px max(12px, env(safe-area-inset-left)); }
+  .card { padding: 10px; }
+  .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .tile .v { font-size: 19px; }
+  table { font-size: 12px; }
+  th, td { padding: 4px 6px; white-space: nowrap; }
+  td:first-child { white-space: normal; min-width: 9em; }
+  .tip { max-width: calc(100vw - 16px); white-space: normal; }
+}
 </style>
 </head>
 <body>
@@ -86,11 +124,13 @@ details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px
   </div>
   <div class="spacer"></div>
   <span class="note" id="status"></span>
+  <button class="btn primary mobile-only" id="inputs-btn" aria-controls="form" aria-expanded="false">Inputs</button>
   <button class="btn" id="copy">Copy link</button>
   <button class="btn" id="reset">Reset</button>
 </header>
 <main>
-  <aside id="form"></aside>
+  <aside id="form" aria-label="Inputs"></aside>
+  <div id="scrim"></div>
   <section class="out">
     <div id="err"></div>
     <div id="out-plan"></div>
@@ -478,7 +518,7 @@ function writeURL() {
 }
 
 function buildForm() {
-  var f = document.getElementById("form"), h = "";
+  var f = document.getElementById("form"), h = '<div class="drawer-head"><b>Inputs</b><button class="btn primary" type="button" id="drawer-done">Done</button></div>';
   SCHEMA.forEach(function (g) {
     h += "<fieldset><legend>" + g[0] + "</legend>";
     g[1].forEach(function (p) {
@@ -502,6 +542,29 @@ function buildForm() {
     el.addEventListener(el.tagName === "SELECT" ? "change" : "input", function () { state[el.dataset.k] = el.value.trim(); changed(); });
   });
   document.getElementById("csvfile").addEventListener("change", loadCSV);
+  document.getElementById("drawer-done").addEventListener("click", function () { setDrawer(false); });
+}
+var mobileLayout = matchMedia("(max-width: 820px)");
+function setDrawer(open) {
+  var drawer = document.getElementById("form"), trigger = document.getElementById("inputs-btn");
+  var wasOpen = drawer.classList.contains("open");
+  open = open && mobileLayout.matches;
+  drawer.classList.toggle("open", open);
+  drawer.inert = mobileLayout.matches && !open;
+  document.getElementById("scrim").classList.toggle("open", open);
+  trigger.setAttribute("aria-expanded", open);
+  document.body.style.overflow = open ? "hidden" : "";
+  if (open) {
+    drawer.setAttribute("role", "dialog");
+    drawer.setAttribute("aria-modal", "true");
+    if (!wasOpen) document.getElementById("drawer-done").focus();
+  } else {
+    drawer.removeAttribute("role");
+    drawer.removeAttribute("aria-modal");
+  }
+  document.querySelector("header").inert = open;
+  document.querySelector("section.out").inert = open;
+  if (wasOpen && !open && mobileLayout.matches) trigger.focus();
 }
 
 /* ---------------- custom data ---------------- */
@@ -601,8 +664,13 @@ function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&
 
 /* ---------------- charts (plain SVG, hover tooltips) ---------------- */
 var tip = document.getElementById("tip");
-function showTip(e, html) { tip.innerHTML = html; tip.style.display = "block"; var x = e.clientX + 14, y = e.clientY + 14; var w = tip.offsetWidth, h = tip.offsetHeight; if (x + w > innerWidth - 8) x = e.clientX - w - 14; if (y + h > innerHeight - 8) y = e.clientY - h - 14; tip.style.left = x + scrollX + "px"; tip.style.top = y + scrollY + "px"; }
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = "block"; var x = e.clientX + 14, y = e.clientY + 14; var w = tip.offsetWidth, h = tip.offsetHeight; if (x + w > innerWidth - 8) x = e.clientX - w - 14; if (y + h > innerHeight - 8) y = e.clientY - h - 14; x = Math.max(8, Math.min(x, innerWidth - w - 8)); y = Math.max(8, y); tip.style.left = x + scrollX + "px"; tip.style.top = y + scrollY + "px"; }
 function hideTip() { tip.style.display = "none"; }
+var activeXh = null;
+function hideXh() { if (activeXh) activeXh.style.display = "none"; activeXh = null; }
+// touch: a tap outside any chart (or a scroll) dismisses the tooltip
+document.addEventListener("pointerdown", function (e) { if (!e.target.closest || !e.target.closest(".hit")) { hideXh(); hideTip(); } });
+addEventListener("scroll", function () { if (tip.style.display !== "none") { hideXh(); hideTip(); } }, { passive: true });
 function niceTicks(lo, hi, n) {
   if (hi <= lo) hi = lo + 1; var span = hi - lo, step = Math.pow(10, Math.floor(Math.log10(span / n))), err = n / span * step;
   if (err <= .15) step *= 10; else if (err <= .35) step *= 5; else if (err <= .75) step *= 2;
@@ -610,7 +678,7 @@ function niceTicks(lo, hi, n) {
 }
 /* opts: {x:[], series:[{y:[], color, width, dash, label}], bands:[{lo:[], hi:[], color, opacity}], yFmt, xFmt, yMin, yMax, hlines:[{y,label}], vlines:[{x,label}], tipRows(i) -> html, height, xLabel, bars:true} */
 function chart(el, o) {
-  var W = el.clientWidth || 700, H = o.height || 260, m = { l: 62, r: 16, t: 10, b: 30 };
+  var W = el.clientWidth || 700, H = o.height || 260, narrow = W < 500, m = { l: narrow ? 50 : 62, r: narrow ? 8 : 16, t: 10, b: 30 };
   var xs = o.x, n = xs.length;
   var ymin = o.yMin != null ? o.yMin : Infinity, ymax = o.yMax != null ? o.yMax : -Infinity;
   if (o.yMin == null || o.yMax == null) {
@@ -625,7 +693,7 @@ function chart(el, o) {
   var hd = el.closest(".card") && el.closest(".card").querySelector("h3");
   var s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + esc(hd ? hd.textContent + " chart" : "Chart") + '">';
   yt.forEach(function (t) { s += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(t) + '" y2="' + Y(t) + '" stroke="var(--grid)" stroke-width="1"/><text x="' + (m.l - 6) + '" y="' + (Y(t) + 4) + '" text-anchor="end">' + (o.yFmt || fm)(t) + "</text>"; });
-  var xt = o.xTicks || niceTicks(xs[0], xs[n - 1], Math.max(3, Math.floor(W / 80)));
+  var xt = o.xTicks || niceTicks(xs[0], xs[n - 1], Math.max(3, narrow ? Math.floor((W - m.l - m.r) / (o.xFmt ? 90 : 60)) : Math.floor(W / 80)));
   xt.forEach(function (t) { if (t < xs[0] || t > xs[n - 1]) return; s += '<text x="' + X(t) + '" y="' + (H - m.b + 16) + '" text-anchor="middle">' + (o.xFmt ? o.xFmt(t) : t) + "</text>"; });
   if (o.xLabel) s += '<text x="' + (W - m.r) + '" y="' + (H - 2) + '" text-anchor="end">' + o.xLabel + "</text>";
   (o.bands || []).forEach(function (b) {
@@ -664,14 +732,16 @@ function chart(el, o) {
   el.innerHTML = s;
   var svg = el.querySelector("svg"), xh = el.querySelector(".xh"), hit = el.querySelector(".hit");
   if (o.tipRows) {
-    hit.addEventListener("mousemove", function (e) {
+    var move = function (e) {
       var r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
       var v = x0 + (px - m.l) / (W - m.l - m.r) * (x1 - x0), i = 0, best = Infinity;
       for (var j = 0; j < n; j++) { var dd = Math.abs(xs[j] - v); if (dd < best) { best = dd; i = j; } }
-      xh.setAttribute("x1", X(xs[i])); xh.setAttribute("x2", X(xs[i])); xh.style.display = "";
+      hideXh(); xh.setAttribute("x1", X(xs[i])); xh.setAttribute("x2", X(xs[i])); xh.style.display = ""; activeXh = xh;
       showTip(e, o.tipRows(i));
-    });
-    hit.addEventListener("mouseleave", function () { xh.style.display = "none"; hideTip(); });
+    };
+    hit.addEventListener("pointermove", move);
+    hit.addEventListener("pointerdown", move);
+    hit.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") { hideXh(); hideTip(); } });
   }
 }
 /* deposits + lump sums for each plan year k (year starting at age age0+k), and "money put in" at each Jan 1 point:
@@ -720,8 +790,8 @@ function renderPlan(p, data) {
   h += '<div class="grid2"><div class="card"><h3>Success rate vs. annual spending</h3><p class="sub">Share of historical periods that never run out, for each base spending level (all spending changes and Social Security applied).</p><div class="chart" id="c_curve"></div></div>';
   h += '<div class="card"><h3>Max sustainable spending by start year</h3><p class="sub">The highest base spending each historical period could have funded. Bars below the line failed at ' + fm(p.spend) + '.</p><div class="chart" id="c_years"></div></div></div>';
   h += '<div class="card"><h3>Portfolio paths at ' + fm(p.spend) + '/yr (today\'s dollars)</h3><p class="sub">Percentiles across all historical periods. The first point is today\'s portfolio at your current age; each later point is the Jan 1 balance at that age (= Dec 31 of the year before).</p>' + legend([["var(--seq-1)", "10th–90th percentile"], ["var(--seq-2)", "25th–75th"], ["var(--seq-6)", "Median", 1]].concat(FLOW_LEGEND)) + '<div class="chart" id="c_pp"></div></div>';
-  h += '<details><summary>Table: every historical period</summary><table><thead><tr><th>Start year</th><th>Max spending</th><th>Portfolio needed</th><th>Ending balance</th><th>Result</th></tr></thead><tbody>' +
-    r.ends.map(function (e) { return "<tr><td>" + e.year + "</td><td>" + fmFull(e.maxSpend) + "</td><td>" + fmFull(e.needP) + "</td><td>" + fmFull(e.end) + "</td><td>" + (e.failed >= 0 ? "Fails in year starting at age " + r.sc.age1[e.failed] : "OK") + "</td></tr>"; }).join("") + "</tbody></table></details>";
+  h += '<details><summary>Table: every historical period</summary><div class="tw"><table><thead><tr><th>Start year</th><th>Max spending</th><th>Portfolio needed</th><th>Ending balance</th><th>Result</th></tr></thead><tbody>' +
+    r.ends.map(function (e) { return "<tr><td>" + e.year + "</td><td>" + fmFull(e.maxSpend) + "</td><td>" + fmFull(e.needP) + "</td><td>" + fmFull(e.end) + "</td><td>" + (e.failed >= 0 ? "Fails in year starting at age " + r.sc.age1[e.failed] : "OK") + "</td></tr>"; }).join("") + "</tbody></table></div></details>";
   out.innerHTML = h;
   // curve
   var L = r.sortedL, lo = Math.max(0, quant(L, 0.01) * 0.85), hi = quant(L, 0.99) * 1.1, xsv = [], ysv = [];
@@ -819,15 +889,15 @@ function renderSim() {
     ["Portfolio ran out", function (m) { return pc(ST[m].depl, 1); }],
     ["Ending portfolio (median)", function (m) { return fm(quant(res[m].endP, .5)); }],
   ];
-  h += '<div class="card"><h3>Summary</h3><table><thead><tr><th></th>' + modes.map(function (m) { return "<th>" + MODE_NAME[m] + "</th>"; }).join("") + "</tr></thead><tbody>" +
-    rowsT.map(function (r) { return "<tr><td>" + r[0] + "</td>" + modes.map(function (m) { return "<td>" + r[1](m) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>";
+  h += '<div class="card"><h3>Summary</h3><div class="tw"><table><thead><tr><th></th>' + modes.map(function (m) { return "<th>" + MODE_NAME[m] + "</th>"; }).join("") + "</tr></thead><tbody>" +
+    rowsT.map(function (r) { return "<tr><td>" + r[0] + "</td>" + modes.map(function (m) { return "<td>" + r[1](m) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div></div>";
   // bands
-  h += '<div class="grid2"><div class="card"><h3>Income below a share of first-year income</h3><p class="sub">' + fiNote + ' "Ever" = share of lives that dip below the band at least once. "Years" = share of retirement years from that age on spent below it. "Guardrail level" ignores your planned spending changes and Social Security and compares only the guardrail spending level to its starting value.</p><table><thead><tr><th>Band</th>' +
+  h += '<div class="grid2"><div class="card"><h3>Income below a share of first-year income</h3><p class="sub">' + fiNote + ' "Ever" = share of lives that dip below the band at least once. "Years" = share of retirement years from that age on spent below it. "Guardrail level" ignores your planned spending changes and Social Security and compares only the guardrail spending level to its starting value.</p><div class="tw"><table><thead><tr><th>Band</th>' +
     modes.map(function (m) { return '<th colspan="3">' + MODE_NAME[m] + "</th>"; }).join("") + "</tr><tr><th></th>" + modes.map(function () { return "<th>Ever</th><th>Years</th><th>Guardrail level</th>"; }).join("") + "</tr></thead><tbody>" +
-    pb.map(function (b, bi) { return "<tr><td>&lt; " + b + "%</td>" + modes.map(function (m) { var x = ST[m].bandsPct[bi]; return "<td>" + pc(x.ever, 1) + "</td><td>" + pc(x.yrs, 1) + "</td><td>" + pc(x.lvl, 1) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>";
-  h += '<div class="card"><h3>Income below dollar floors</h3><p class="sub">Total income, including Social Security, in today\'s dollars, from age ' + ST[modes[0]].fiAge + ' on (the first year with income). "First age" = median age when income first falls below the floor, among lives where it does.</p><table><thead><tr><th>Floor</th>' +
+    pb.map(function (b, bi) { return "<tr><td>&lt; " + b + "%</td>" + modes.map(function (m) { var x = ST[m].bandsPct[bi]; return "<td>" + pc(x.ever, 1) + "</td><td>" + pc(x.yrs, 1) + "</td><td>" + pc(x.lvl, 1) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div></div>";
+  h += '<div class="card"><h3>Income below dollar floors</h3><p class="sub">Total income, including Social Security, in today\'s dollars, from age ' + ST[modes[0]].fiAge + ' on (the first year with income). "First age" = median age when income first falls below the floor, among lives where it does.</p><div class="tw"><table><thead><tr><th>Floor</th>' +
     modes.map(function (m) { return '<th colspan="3">' + MODE_NAME[m] + "</th>"; }).join("") + "</tr><tr><th></th>" + modes.map(function () { return "<th>Ever</th><th>Years</th><th>First age</th>"; }).join("") + "</tr></thead><tbody>" +
-    db.map(function (d, di) { return "<tr><td>&lt; " + fmFull(d) + "</td>" + modes.map(function (m) { var x = ST[m].floors[di]; return "<td>" + pc(x.ever, 1) + "</td><td>" + pc(x.yrs, 1) + "</td><td>" + (isNaN(x.medAge) ? "–" : Math.round(x.medAge)) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div></div>";
+    db.map(function (d, di) { return "<tr><td>&lt; " + fmFull(d) + "</td>" + modes.map(function (m) { var x = ST[m].floors[di]; return "<td>" + pc(x.ever, 1) + "</td><td>" + pc(x.yrs, 1) + "</td><td>" + (isNaN(x.medAge) ? "–" : Math.round(x.medAge)) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div></div></div>";
   modes.forEach(function (m) {
     h += '<div class="modehdr">' + MODE_NAME[m] + "</div>";
     h += '<div class="grid2"><div class="card"><h3>Income by age</h3><p class="sub">Percentiles across simulated lives. Each point is the income for the calendar year starting at that age. The dashed line is Social Security alone.</p>' + legend([["var(--seq-1)", "10th–90th"], ["var(--seq-2)", "25th–75th"], ["var(--seq-6)", "Median", 1], ["var(--text-muted)", "Social Security", 1]]) + '<div class="chart" id="ci_' + m + '"></div></div>';
@@ -871,7 +941,7 @@ function renderSim() {
     var exAges = allAges.concat([allAges[allAges.length - 1] + 1]); inc.push(NaN);
     chart(document.getElementById("ce_" + m), { x: exAges, series: [{ y: inc, color: "var(--seq-6)", dots: dots }, { y: prt.map(function (v) { return v / 20; }), color: "var(--series-3)", width: 1.5 }, { y: fi.cum.map(function (v) { return v / 20; }), color: "var(--series-2)", dash: "5 3", width: 1.5 }], flow: { x: fi.x, y: fi.y, frac: 0.18 }, vlines: retV, xLabel: "age on Jan 1", height: 220,
       tipRows: function (i) { var hd = "<b>Age " + exAges[i] + " on Jan 1</b>", bal = "<br>portfolio Jan 1 " + fmFull(prt[i]) + (i === 0 ? " (today's portfolio)" : "") + flowTip(fi, i); if (i >= F + R) return hd + " · end of plan" + bal; if (i < F) return hd + " · returns from " + histYear(S.yrs[pi * S.N + i]) + penTag(i) + " · before retirement" + bal + "<br>deposit " + fmFull(S.preDeposit[i]) + dWhen + (isNaN(S.preLevel) ? "" : "<br>locked-in base level " + fmFull(S.preLevel)); i -= F; var o = pi * R + i; return hd + " · returns from " + histYear(S.yrs[pi * S.N + S.firstRet + i]) + penTag(F + i) + bal + "<br>income " + fmFull(S.income[o]) + "<br>withdrawal " + (state.wt === "end" ? "Dec 31" : "Jan 1") + "<br>success rate " + (isNaN(S.sr[o]) ? "–" : pc(S.sr[o])) + (S.act[o] === 1 ? "<br><b>raise</b>" : S.act[o] === -1 ? "<br><b>cut</b>" : ""); } });
-    document.getElementById("te_" + m).innerHTML = "<table><thead><tr><th>Age (Jan 1)</th><th>Return year</th><th>Success</th><th>Action</th><th>Base level</th><th>Income</th><th>Dec 31 portfolio</th></tr></thead><tbody>" + rows.join("") + "</tbody></table>";
+    document.getElementById("te_" + m).innerHTML = "<div class=\"tw\"><table><thead><tr><th>Age (Jan 1)</th><th>Return year</th><th>Success</th><th>Action</th><th>Base level</th><th>Income</th><th>Dec 31 portfolio</th></tr></thead><tbody>" + rows.join("") + "</tbody></table></div>";
   });
 }
 var CUR_DATA = [];
@@ -931,8 +1001,15 @@ document.getElementById("copy").addEventListener("click", function () {
   if (navigator.clipboard) navigator.clipboard.writeText(u).then(done, function () { prompt("Copy this link:", u); }); else prompt("Copy this link:", u);
 });
 document.getElementById("reset").addEventListener("click", function () { history.replaceState(null, "", location.pathname + "?tab=" + state.tab); readURL(); buildForm(); changed(); });
-var rz; addEventListener("resize", function () { clearTimeout(rz); rz = setTimeout(function () { if (state.tab === "plan") refresh(true); else if (state.tab === "sim") renderSim(); }, 200); });
-readURL(); buildForm(); setTab(state.tab);
+document.getElementById("inputs-btn").addEventListener("click", function () { setDrawer(!document.getElementById("form").classList.contains("open")); });
+document.getElementById("scrim").addEventListener("click", function () { setDrawer(false); });
+addEventListener("keydown", function (e) { if (e.key === "Escape") setDrawer(false); });
+mobileLayout.addEventListener("change", function () { setDrawer(false); });
+// re-render charts only when the width really changes (iOS fires resize when the URL bar shows/hides)
+var rz, lastW = innerWidth;
+function onResize() { clearTimeout(rz); rz = setTimeout(function () { if (innerWidth === lastW) return; lastW = innerWidth; hideXh(); hideTip(); if (state.tab === "plan") refresh(true); else if (state.tab === "sim") renderSim(); }, 200); }
+addEventListener("resize", onResize); addEventListener("orientationchange", onResize);
+readURL(); buildForm(); setDrawer(false); setTab(state.tab);
 </script>
 </body>
 </html>
