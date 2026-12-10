@@ -260,8 +260,18 @@ var Engine = (function () {
       return sx / s;
     };
     var a = -200, b = 200; // weighted mean rises with lam (its slope is the weighted variance)
-    for (i = 0; i < 200 && b - a > 1e-10; i++) { var mid = (a + b) / 2; if (wmean(mid) > T) b = mid; else a = mid; }
-    var lam = (a + b) / 2; wmean(lam);
+    var lower = wmean(a), upper = wmean(b);
+    var solveError = "Could not match the weighted-sampling target in the selected data.";
+    for (i = 0; i < 64 && lower > T; i++) lower = wmean(a *= 2);
+    for (i = 0; i < 64 && upper < T; i++) upper = wmean(b *= 2);
+    if (!(lower <= T && T <= upper)) return { error: solveError };
+    for (i = 0; i < 200; i++) {
+      var mid = (a + b) / 2, mean = wmean(mid);
+      if (mid === a || mid === b || mean === T) break;
+      if (mean > T) b = mid; else a = mid;
+    }
+    var lam = (a + b) / 2;
+    if (!(Math.abs(wmean(lam) - T) <= 1e-10 * Math.max(1, Math.abs(T)))) return { error: solveError };
     var wmin = Infinity, wmax = 0;
     for (i = 0; i < n; i++) { if (w[i] < wmin) wmin = w[i]; if (w[i] > wmax) wmax = w[i]; }
     return { w: w, lam: lam, ratio: wmax / wmin, hist: Math.exp(sum / n / h) - 1, t: t, h: h, n: n };
@@ -425,7 +435,7 @@ var Engine = (function () {
     var out = [];
     if (p.rm === "block") {
       var bl = Math.max(1, Math.min(p.bl, Y));
-      for (var k = 0; k < N && k < p.penN; k += bl) out.push(T.path(Math.min(bl, p.penN - k), Y - bl + 1, false));
+      for (var k = 0; k < N && k < p.penN; k += bl) out.push(T.path(Math.min(bl, p.penN - k, N - k), Y - bl + 1, false));
     } else {
       var wrap = p.wrap || N > Y;
       out.push(T.path(Math.min(p.penN, N), wrap ? Y : Y - N + 1, wrap));
