@@ -185,7 +185,7 @@ var Engine = (function () {
       age1.push(g1); age2.push(g2);
       var ret = g1 >= p.ra;
       retired[k] = ret ? 1 : 0;
-      pen[k] = k < (p.penN || 0) ? (p.pen || 0) : 0; // real-return penalty in the first penN plan years (from today)
+      pen[k] = p.penMode !== "tilt" && k < (p.penN || 0) ? (p.pen || 0) : 0; // flat real-return penalty in the first penN plan years (from today); weighted sampling uses weights instead
       tEnd[k] = (ret ? p.wEnd : p.dEnd) ? 1 : 0; // year's flows at end (Dec 31) instead of start (Jan 1)
       if (ret && firstRet < 0 && k < N) firstRet = k;
       var ss = 0;
@@ -234,6 +234,83 @@ var Engine = (function () {
     return null;
   }
 
+  /* ---------- Weighted sampling (exponential tilting) ----------
+     Alternative to the flat penalty in the first penN plan years: historical years are drawn more
+     often when their real stock return was low. For candidates s with total real stock log return
+     X[s] over the h penalty years, w[s] ∝ exp(lam * X[s]), with lam solved so that the weighted
+     mean of X equals h * ln(1 + target): the weighted geometric average real stock return over
+     those years is the target. Whole years are drawn, so bonds and cash move with their stocks. */
+  function stockLogs(data) {
+    var out = new Float64Array(data.length);
+    for (var i = 0; i < data.length; i++) out[i] = Math.log((1 + data[i].stocks) / (1 + data[i].inf));
+    return out;
+  }
+  function tiltWeights(X, h, t) {
+    var n = X.length, T = h * Math.log(1 + t), lo = Infinity, hi = -Infinity, sum = 0, i;
+    for (i = 0; i < n; i++) { if (X[i] < lo) lo = X[i]; if (X[i] > hi) hi = X[i]; sum += X[i]; }
+    var pct = function (v) { return ((Math.exp(v / h) - 1) * 100).toFixed(1) + "%"; };
+    if (!isFinite(T) || !(T > lo + 1e-12 && T < hi - 1e-12))
+      return { error: "Weighted-sampling target of " + +(t * 100).toFixed(2) + "% a year is outside the range of " + h + "-year real stock returns in the selected data (" + pct(lo) + " to " + pct(hi) + " a year)." };
+    var w = new Float64Array(n);
+    var wmean = function (lam) {
+      var mx = -Infinity, s = 0, sx = 0, j;
+      for (j = 0; j < n; j++) if (lam * X[j] > mx) mx = lam * X[j];
+      for (j = 0; j < n; j++) { var e = Math.exp(lam * X[j] - mx); w[j] = e; s += e; sx += e * X[j]; }
+      for (j = 0; j < n; j++) w[j] /= s;
+      return sx / s;
+    };
+    var a = -200, b = 200; // weighted mean rises with lam (its slope is the weighted variance)
+    var lower = wmean(a), upper = wmean(b);
+    var solveError = "Could not match the weighted-sampling target in the selected data.";
+    for (i = 0; i < 64 && lower > T; i++) lower = wmean(a *= 2);
+    for (i = 0; i < 64 && upper < T; i++) upper = wmean(b *= 2);
+    if (!(lower <= T && T <= upper)) return { error: solveError };
+    for (i = 0; i < 200; i++) {
+      var mid = (a + b) / 2, mean = wmean(mid);
+      if (mid === a || mid === b || mean === T) break;
+      if (mean > T) b = mid; else a = mid;
+    }
+    var lam = (a + b) / 2;
+    if (!(Math.abs(wmean(lam) - T) <= 1e-10 * Math.max(1, Math.abs(T)))) return { error: solveError };
+    var wmin = Infinity, wmax = 0;
+    for (i = 0; i < n; i++) { if (w[i] < wmin) wmin = w[i]; if (w[i] > wmax) wmax = w[i]; }
+    return { w: w, lam: lam, ratio: wmax / wmin, hist: Math.exp(sum / n / h) - 1, t: t, h: h, n: n };
+  }
+  function cdfOf(w) { var c = new Float64Array(w.length), a = 0; for (var i = 0; i < w.length; i++) { a += w[i]; c[i] = a; } return c; }
+  function drawFrom(c, rand) { // index i with probability w[i]
+    var u = rand() * c[c.length - 1], lo = 0, hi = c.length - 1;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (c[mid] > u) hi = mid; else lo = mid + 1; }
+    return lo;
+  }
+  // weights for one scenario; null when the flat penalty (or no penalty) is used
+  function tilter(p, sc, Ls) {
+    if (p.penMode !== "tilt" || !(p.penN > 0)) return null;
+    var Y = Ls.length, seqC = {}, pathC = {};
+    var winSum = function (s, h, wrap) { var t = 0; for (var j = 0; j < h; j++) t += Ls[wrap ? (s + j) % Y : s + j]; return t; };
+    return {
+      // backtest sequences used by a success test at plan year k (all starts that fit the horizon)
+      seq: function (k) {
+        if (k >= p.penN) return null;
+        if (seqC[k]) return seqC[k];
+        var H = hz(k, sc), n = nSeq(Y, H), h = Math.min(p.penN - k, H), X = new Float64Array(Math.max(0, n));
+        for (var s = 0; s < n; s++) X[s] = winSum(s, h, false);
+        return (seqC[k] = tiltWeights(X, h, p.penT));
+      },
+      // simulated path draws: blocks of length bl weighted by their first h years, or whole periods
+      path: function (h, count, wrap) {
+        var key = h + ":" + count + ":" + (wrap ? 1 : 0);
+        if (pathC[key]) return pathC[key];
+        var X = new Float64Array(count);
+        for (var s = 0; s < count; s++) X[s] = winSum(s, h, wrap);
+        var tw = tiltWeights(X, h, p.penT);
+        if (!tw.error) tw.cdf = cdfOf(tw.w);
+        return (pathC[key] = tw);
+      }
+    };
+  }
+  function wOf(T, k) { var t = T && T.seq(k); return t ? t.w : null; }
+  function tiltInfo(t) { return t && !t.error ? { lam: t.lam, ratio: t.ratio, hist: t.hist, t: t.t, h: t.h, n: t.n } : null; }
+
   // critical spending level for one historical sequence starting at hist index s,
   // from scenario year k with portfolio P, horizon H = N - k
   function hz(k, sc) { return Math.max(sc.N - k, sc.mh); }
@@ -270,7 +347,14 @@ var Engine = (function () {
     return n;
   }
   // largest L whose success rate >= p, from n critical levels in buf (buf is sorted in place)
-  function levelAt(buf, n, p) {
+  function levelAt(buf, n, p, w) {
+    if (w) { // weighted: largest L whose weighted survival share >= p (buf is not reordered)
+      var ix = []; for (var i = 0; i < n; i++) ix.push(i);
+      ix.sort(function (x, y) { return buf[y] > buf[x] ? 1 : buf[y] < buf[x] ? -1 : 0; });
+      var acc = 0;
+      for (i = 0; i < n; i++) { acc += w[ix[i]]; if (acc >= p - 1e-9) return buf[ix[i]]; }
+      return buf[ix[n - 1]];
+    }
     var arr = buf.subarray(0, n);
     arr.sort(); // ascending
     var need = Math.ceil(p * n - 1e-9); // number of sequences that must survive
@@ -279,7 +363,8 @@ var Engine = (function () {
     var v = arr[n - need];
     return v;
   }
-  function successAt(buf, n, L) {
+  function successAt(buf, n, L, w) {
+    if (w) { var sw = 0; for (var j = 0; j < n; j++) if (buf[j] >= L - 1e-6) sw += w[j]; return sw; }
     var ok = 0;
     for (var i = 0; i < n; i++) if (buf[i] >= L - 1e-6) ok++;
     return ok / n;
@@ -293,16 +378,26 @@ var Engine = (function () {
     if (hz(0, sc) > Y) return { error: "Horizon of " + sc.N + " years exceeds " + Y + " years of data." };
     var error = penaltyError(sc, r);
     if (error) return { error: error };
+    var T = tilter(p, sc, stockLogs(data)), tw = T && T.seq(0);
+    if (tw && tw.error) return { error: tw.error };
+    var w = tw ? tw.w : null;
     var n = nSeq(Y, hz(0, sc));
     var buf = new Float64Array(n);
     distL(p.p0, 0, sc, r, buf);
     var Ls = Array.prototype.slice.call(buf);
-    var sr = successAt(buf, n, p.spend);
-    var maxSpend = levelAt(buf, n, p.tgt);
+    var sr = successAt(buf, n, p.spend, w);
+    var maxSpend = levelAt(buf, n, p.tgt, w);
     var Ps = [];
     for (var s = 0; s < n; s++) Ps.push(critP(p.spend, 0, sc, r, s));
-    var sortedP = Ps.slice().sort(function (x, y) { return x - y; });
-    var needP = sortedP[Math.max(0, Math.ceil(p.tgt * n - 1e-9) - 1)];
+    var needP;
+    if (w) { // smallest portfolio whose weighted share of funded periods reaches the target
+      var ixP = Ps.map(function (_, i) { return i; }).sort(function (x, y) { return Ps[x] - Ps[y]; }), accP = 0;
+      needP = Ps[ixP[n - 1]];
+      for (var q = 0; q < n; q++) { accP += w[ixP[q]]; if (accP >= p.tgt - 1e-9) { needP = Ps[ixP[q]]; break; } }
+    } else {
+      var sortedP = Ps.slice().sort(function (x, y) { return x - y; });
+      needP = sortedP[Math.max(0, Math.ceil(p.tgt * n - 1e-9) - 1)];
+    }
     // per-sequence paths at chosen spend
     var paths = [], ends = [];
     for (s = 0; s < n; s++) {
@@ -321,7 +416,7 @@ var Engine = (function () {
     var sortedL = Ls.slice().sort(function (x, y) { return x - y; });
     return { N: sc.N, n: n, success: sr, maxSpend: Math.max(0, maxSpend), needP: needP, ends: ends, paths: paths,
       sortedL: sortedL, sc: { age1: sc.age1, firstRet: sc.firstRet, inc: Array.from(sc.inc), a: Array.from(sc.a), dchg: Array.from(sc.dchg), dep: Array.from(sc.dep).slice(0, sc.N), lumpA: Array.from(sc.lumpA).slice(0, sc.N) },
-      firstYear: data[0].year, lastYear: data[Y - 1].year };
+      firstYear: data[0].year, lastYear: data[Y - 1].year, w: w ? Array.from(w) : null, tilt: tiltInfo(tw) };
   }
 
   /* ---------- Guardrails Monte Carlo ---------- */
@@ -334,17 +429,30 @@ var Engine = (function () {
       return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
     };
   }
-  function makePath(N, Y, p, rand, out) {
+  // path draw weights for weighted sampling; one rand() per draw either way, so seeds stay aligned
+  function pathTilts(N, Y, p, T) {
+    if (!T) return null;
+    var out = [];
     if (p.rm === "block") {
-      var bl = Math.max(1, Math.min(p.bl, Y)), k = 0;
+      var bl = Math.max(1, Math.min(p.bl, Y));
+      for (var k = 0; k < N && k < p.penN; k += bl) out.push(T.path(Math.min(bl, p.penN - k, N - k), Y - bl + 1, false));
+    } else {
+      var wrap = p.wrap || N > Y;
+      out.push(T.path(Math.min(p.penN, N), wrap ? Y : Y - N + 1, wrap));
+    }
+    return out;
+  }
+  function makePath(N, Y, p, rand, out, PT) {
+    if (p.rm === "block") {
+      var bl = Math.max(1, Math.min(p.bl, Y)), k = 0, b = 0;
       while (k < N) {
-        var st = Math.floor(rand() * (Y - bl + 1));
+        var st = PT && b < PT.length ? drawFrom(PT[b].cdf, rand) : Math.floor(rand() * (Y - bl + 1)); b++;
         for (var j = 0; j < bl && k < N; j++, k++) out[k] = st + j;
       }
     } else {
       var st2;
-      if (p.wrap || N > Y) { st2 = Math.floor(rand() * Y); for (var i = 0; i < N; i++) out[i] = (st2 + i) % Y; }
-      else { st2 = Math.floor(rand() * (Y - N + 1)); for (i = 0; i < N; i++) out[i] = st2 + i; }
+      if (p.wrap || N > Y) { st2 = PT ? drawFrom(PT[0].cdf, rand) : Math.floor(rand() * Y); for (var i = 0; i < N; i++) out[i] = (st2 + i) % Y; }
+      else { st2 = PT ? drawFrom(PT[0].cdf, rand) : Math.floor(rand() * (Y - N + 1)); for (i = 0; i < N; i++) out[i] = st2 + i; }
     }
   }
 
@@ -356,6 +464,13 @@ var Engine = (function () {
     if (H0 > Y) return { error: "Backtest horizon of " + H0 + " years exceeds " + Y + " years of data." };
     var error = penaltyError(sc, r);
     if (error) return { error: error };
+    var T = tilter(p, sc, stockLogs(data)), PT = pathTilts(N, Y, p, T);
+    if (T) { // every weight set this run uses: path draws, then each success test inside the penalty years
+      var chk = PT.slice();
+      if (mode === "today") chk.push(T.seq(0));
+      for (var kk = sc.firstRet; kk < p.penN && kk < N; kk++) chk.push(T.seq(kk));
+      for (var ci = 0; ci < chk.length; ci++) if (chk[ci] && chk[ci].error) return { error: chk[ci].error };
+    }
     var R = N - sc.firstRet; // retirement years
     var n = p.n;
     var buf = new Float64Array(Y);
@@ -367,9 +482,9 @@ var Engine = (function () {
     var portAtRet = new Float64Array(n), initL = new Float64Array(n), depl = new Int32Array(n), cuts = new Int32Array(n),
       raises = new Int32Array(n), worstCut = new Float64Array(n), endP = new Float64Array(n), firstIncome = new Float64Array(n);
     var cache0 = null;
-    if (mode === "today") { var n0 = distL(p.p0, 0, sc, r, buf); cache0 = levelAt(buf, n0, p.gi); }
+    if (mode === "today") { var n0 = distL(p.p0, 0, sc, r, buf); cache0 = levelAt(buf, n0, p.gi, wOf(T, 0)); }
     for (var path = 0; path < n; path++) {
-      makePath(N, Y, p, rand, idx);
+      makePath(N, Y, p, rand, idx, PT);
       for (var q = 0; q < N; q++) yrs[path * N + q] = idx[q];
       var a0 = 0;
       var P = p.p0, L = mode === "today" ? Math.max(0, cache0) : NaN, depleted = -1, nc = 0, nr = 0, wc = 0;
@@ -378,21 +493,21 @@ var Engine = (function () {
         if (sc.retired[k]) {
           if (ri === 0) portAtRet[path] = P;
           if (isNaN(L)) {
-            var m = distL(P, k, sc, r, buf);
-            L = Math.max(0, levelAt(buf, m, p.gi));
+            var wk = wOf(T, k), m = distL(P, k, sc, r, buf);
+            L = Math.max(0, levelAt(buf, m, p.gi, wk));
             sr = p.gi; a0 = 2;
           } else {
             a0 = 0;
-            m = distL(P, k, sc, r, buf);
-            sr = successAt(buf, m, L);
+            wk = wOf(T, k); m = distL(P, k, sc, r, buf);
+            sr = successAt(buf, m, L, wk);
             if (sr >= p.gu - 1e-9) {
-              var nl = Math.max(0, levelAt(buf, m, p.gut));
+              var nl = Math.max(0, levelAt(buf, m, p.gut, wk));
               if (nl > L + 1e-6) { L = nl; nr++; a0 = 1; }
-              sr = successAt(buf, m, L);
+              sr = successAt(buf, m, L, wk);
             } else if (sr <= p.gl + 1e-9) {
-              var nl2 = Math.max(0, levelAt(buf, m, p.glt));
+              var nl2 = Math.max(0, levelAt(buf, m, p.glt, wk));
               if (nl2 < L - 1e-6) { var cut = 1 - nl2 / L; if (cut > wc) wc = cut; L = nl2; nc++; a0 = -1; }
-              sr = successAt(buf, m, L);
+              sr = successAt(buf, m, L, wk);
             }
           }
           if (ri === 0) initL[path] = L;
@@ -422,10 +537,10 @@ var Engine = (function () {
       portAtRet: portAtRet, initL: initL, depl: depl, cuts: cuts, raises: raises, worstCut: worstCut, endP: endP, firstIncome: firstIncome,
       guaranteed: Array.from(sc.inc).slice(sc.firstRet),
       F: F, prePort: prePort, preAges: sc.age1.slice(0, F), preGuaranteed: Array.from(sc.inc).slice(0, F),
-      preDeposit: Array.from(sc.dep).slice(0, F), dep: Array.from(sc.dep).slice(0, N), lumpA: Array.from(sc.lumpA).slice(0, N), preLevel: mode === "today" ? Math.max(0, cache0) : NaN, plannedA: Array.from(sc.a).slice(sc.firstRet), dchg: Array.from(sc.dchg).slice(sc.firstRet) };
+      preDeposit: Array.from(sc.dep).slice(0, F), dep: Array.from(sc.dep).slice(0, N), lumpA: Array.from(sc.lumpA).slice(0, N), preLevel: mode === "today" ? Math.max(0, cache0) : NaN, plannedA: Array.from(sc.a).slice(sc.firstRet), dchg: Array.from(sc.dchg).slice(sc.firstRet), tilt: tiltInfo(PT && PT[0]) };
   }
 
-  return { realReturns: realReturns, buildScenario: buildScenario, critL: critL, critP: critP, plan: plan, simulate: simulate, levelAt: levelAt, successAt: successAt, distL: distL };
+  return { realReturns: realReturns, buildScenario: buildScenario, critL: critL, critP: critP, plan: plan, simulate: simulate, levelAt: levelAt, successAt: successAt, distL: distL, stockLogs: stockLogs, tiltWeights: tiltWeights };
 })();
 if (typeof module !== "undefined") module.exports = Engine;
 </script>
@@ -474,8 +589,10 @@ var SCHEMA = [
     ["bnd", "Bonds (10y Treasury) %", "num", 0],
     ["csh", "Cash (3-mo T-bill) %", "num", 20],
     ["fee", "Annual fee %", "num", 0.05],
-    ["rp", "Real return penalty (pct points)", "num", -3, "Added to the portfolio's real return (after fee) in each penalty year. e.g. 1% real with −0.75 → 0.25%. 0 = off."],
-    ["rpy", "Penalty years (N)", "int", 10, "First N plan years, counted from today (the age you entered). Applies everywhere: Planner, simulated returns and every guardrail test."],
+    ["rpm", "Penalty method (first N years)", "sel", "flat", [["flat", "Flat penalty (pct points)"], ["tilt", "Weighted sampling (favor low-return years)"]]],
+    ["rp", "Real return penalty (pct points)", "num", -3, "Flat method only. Added to the portfolio's real return (after fee) in each penalty year. e.g. 1% real with −0.75 → 0.25%. 0 = off."],
+    ["rpy", "Penalty years (N)", "int", 10, "First N plan years, counted from today (the age you entered). Either method applies everywhere: Planner, simulated returns and every guardrail test."],
+    ["rpt", "Target real stock return %/yr (weighted)", "num", 5, "Weighted sampling only. Historical years are drawn more often when their real stock return was low, so the weighted average (geometric) real S&P return over the first N years equals this. 5% ≈ the median next-decade return after trailing decades of 11%+; 2.4% is a stress test."],
   ]],
   ["Guardrails (Kitces / Income Lab)", [
     ["gi", "Initial spending at success %", "num", 80],
@@ -640,12 +757,13 @@ function engineParams() {
     p0: num("p"), contrib: num("c"), cg: num("cg") / 100, spend: num("s"), tgt: num("tgt") / 100,
     ss: [{ amt: num("ss1"), age: num("ssa1"), who: 1 }].concat(single ? [] : [{ amt: num("ss2"), age: num("ssa2"), who: 2 }]),
     chg: chg.items, dsch: dsch.items.filter(function (x) { return !x.pct; }), lumps: lump.items.map(function (x) { return { age: x.from, amt: x.amt }; }),
-    alloc: { s: num("stk"), b: num("bnd"), c: num("csh") }, fee: num("fee") / 100, cashReal: num("cr") / 100, pen: num("rp") / 100, penN: Math.max(0, Math.round(num("rpy"))),
+    alloc: { s: num("stk"), b: num("bnd"), c: num("csh") }, fee: num("fee") / 100, cashReal: num("cr") / 100, pen: num("rp") / 100, penN: Math.max(0, Math.round(num("rpy"))), penMode: state.rpm, penT: num("rpt") / 100,
     gi: num("gi") / 100, gu: num("gu") / 100, gut: num("gut") / 100, gl: num("gl") / 100, glt: num("glt") / 100, mh: num("mh"),
     dEnd: state.dt !== "begin", wEnd: state.wt === "end",
     n: Math.max(10, Math.min(20000, num("n"))), rm: state.rm, bl: num("bl"), wrap: state.wrap === "1", seed: num("seed")
   };
   ["a1", "pa1", "ra", "p0", "contrib", "spend", "tgt", "fee", "pen", "penN", "gi", "gu", "gut", "gl", "glt", "n", "bl", "seed"].forEach(function (k) { if (isNaN(p[k])) errs.push("Field " + k + " is not a number."); });
+  if (p.penMode === "tilt" && isNaN(p.penT)) errs.push("Field rpt is not a number.");
   if (!single) ["a2", "pa2"].forEach(function (k) { if (isNaN(p[k])) errs.push("Field " + k + " is not a number."); });
   p.ss.forEach(function (s) { if (isNaN(s.amt) || isNaN(s.age)) errs.push("Social Security fields must be numbers."); });
   if (p.alloc.s + p.alloc.b + p.alloc.c <= 0) errs.push("Allocation must add to more than 0%.");
@@ -659,6 +777,8 @@ function engineParams() {
 function fm(x) { if (x == null || isNaN(x)) return "–"; var a = Math.abs(x); return (x < 0 ? "−$" : "$") + (a >= 1e6 ? (a / 1e6).toFixed(2) + "M" : a >= 1e4 ? Math.round(a / 1e3) + "k" : Math.round(a).toLocaleString()); }
 function fmFull(x) { return (x < 0 ? "−$" : "$") + Math.round(Math.abs(x)).toLocaleString(); }
 function pc(x, d) { return (x * 100).toFixed(d == null ? 0 : d) + "%"; }
+// weighted percentile: smallest value whose cumulative weight reaches q
+function wquant(vals, w, q) { var ix = vals.map(function (_, i) { return i; }).sort(function (a, b) { return vals[a] - vals[b]; }), acc = 0; for (var i = 0; i < ix.length; i++) { acc += w[ix[i]]; if (acc >= q - 1e-9) return vals[ix[i]]; } return ix.length ? vals[ix[ix.length - 1]] : NaN; }
 function quant(arr, q) { var b = Float64Array.from(arr).sort(); if (!b.length) return NaN; var i = (b.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i); return b[lo] + (b[hi] - b[lo]) * (i - lo); }
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 
@@ -764,46 +884,56 @@ var FLOW_LEGEND = [["var(--series-2)", "Deposits & lump sums (bars, own scale)"]
 function legend(items) { return '<div class="legendrow">' + items.map(function (it) { return '<span><span class="sw" style="background:' + it[0] + (it[2] ? ";height:2px;vertical-align:3px" : "") + '"></span>' + it[1] + "</span>"; }).join("") + "</div>"; }
 
 /* ---------------- Planner tab ---------------- */
-function penNote() {
+function penNote(tilt) {
   var pv = num("rp"), n = Math.max(0, Math.round(num("rpy"))), a = num("a1");
+  if (state.rpm === "tilt") {
+    if (!n || !tilt) return "";
+    return " Weighted sampling in the first " + n + " plan year" + (n > 1 ? "s" : "") + " (ages " + a + "–" + (a + n - 1) + "): historical years with low real stock returns are drawn more often, so the weighted average real stock return over " + (tilt.h === n ? "those years" : "the first " + tilt.h + " of them") + " is " + pc(tilt.t, 1) + "/yr, vs " + pc(tilt.hist, 1) + " unweighted for these " + tilt.n + " candidate " + (tilt.n === 1 ? "period" : "periods") + " (λ = " + tilt.lam.toFixed(2) + "; the most-weighted is " + tilt.ratio.toFixed(1) + "× as likely as the least). Applies to every backtest and guardrail test.";
+  }
   if (!pv || !n) return "";
   return " Real returns are " + (pv < 0 ? "reduced" : "increased") + " by " + Math.abs(pv) + " percentage points in the first " + n + " plan year" + (n > 1 ? "s" : "") + " (ages " + a + "–" + (a + n - 1) + "), in every backtest and guardrail test.";
 }
-function ageNote() {
+function ageNote(tilt) {
   var d = state.dt === "begin" ? "Jan 1 (before the year's return)" : "Dec 31 (after the year's return)", w = state.wt === "end" ? "Dec 31 (after the year's return)" : "Jan 1 (before the year's return)";
-  return "Ages are person 1's age on Jan 1, and each plan year is a calendar year. Deposits before retirement happen on " + d + "; withdrawals in retirement happen on " + w + ". Social Security and lump sums move with that year's deposit or withdrawal. Portfolio charts start at your age with exactly the portfolio you entered; each later point is the Jan 1 balance (= the Dec 31 balance of the year before)." + penNote();
+  return "Ages are person 1's age on Jan 1, and each plan year is a calendar year. Deposits before retirement happen on " + d + "; withdrawals in retirement happen on " + w + ". Social Security and lump sums move with that year's deposit or withdrawal. Portfolio charts start at your age with exactly the portfolio you entered; each later point is the Jan 1 balance (= the Dec 31 balance of the year before)." + penNote(tilt);
 }
+// a period's weight relative to equal weighting (1.00× = plain history)
+function wx(r, i) { return (r.w[i] * r.n).toFixed(2) + "×"; }
 function renderPlan(p, data) {
   var out = document.getElementById("out-plan");
   var r = Engine.plan(p, data);
   if (r.error) { out.innerHTML = '<div class="err">' + r.error + "</div>"; return; }
   var preRet = p.a1 < p.ra;
   var tiles = [
-    ["Success rate at " + fm(p.spend) + "/yr", pc(r.success), r.n + " historical periods of " + r.N + " yrs (" + r.firstYear + "–" + r.lastYear + " data)"],
+    ["Success rate at " + fm(p.spend) + "/yr", pc(r.success), r.n + " historical periods of " + r.N + " yrs (" + r.firstYear + "–" + r.lastYear + " data)" + (r.w ? ", weighted" : "")],
     ["Max spending at " + pc(p.tgt) + " success", fm(r.maxSpend) + "/yr", "with your portfolio of " + fm(p.p0) + (preRet ? " + deposits" : "")],
     ["Portfolio needed today for " + pc(p.tgt), fm(r.needP), "to spend " + fm(p.spend) + "/yr" + (preRet ? " (deposits continue)" : "")],
     ["Gap vs. today", (r.needP <= p.p0 ? "+" : "−") + fm(Math.abs(p.p0 - r.needP)), r.needP <= p.p0 ? "ahead of target" : "short of target"],
   ];
   var depTot = r.sc.dep.reduce(function (s, v) { return s + v; }, 0), depYrs = r.sc.dep.filter(function (v) { return v; }).length;
   if (preRet) tiles.push(["Deposits until retirement", fm(depTot), depYrs + " yearly deposit" + (depYrs === 1 ? "" : "s") + ", today's $" + (String(state.dsch).trim() ? " (schedule applied)" : "")]);
-  var h = '<p class="note">' + ageNote() + '</p><div class="tiles">' + tiles.map(function (t) { return '<div class="tile"><div class="k">' + t[0] + '</div><div class="v">' + t[1] + '</div><div class="s">' + t[2] + "</div></div>"; }).join("") + "</div>";
-  h += '<div class="grid2"><div class="card"><h3>Success rate vs. annual spending</h3><p class="sub">Share of historical periods that never run out, for each base spending level (all spending changes and Social Security applied).</p><div class="chart" id="c_curve"></div></div>';
+  var h = '<p class="note">' + ageNote(r.tilt) + '</p><div class="tiles">' + tiles.map(function (t) { return '<div class="tile"><div class="k">' + t[0] + '</div><div class="v">' + t[1] + '</div><div class="s">' + t[2] + "</div></div>"; }).join("") + "</div>";
+  h += '<div class="grid2"><div class="card"><h3>Success rate vs. annual spending</h3><p class="sub">' + (r.w ? "Weighted share" : "Share") + ' of historical periods that never run out, for each base spending level (all spending changes and Social Security applied).</p><div class="chart" id="c_curve"></div></div>';
   h += '<div class="card"><h3>Max sustainable spending by start year</h3><p class="sub">The highest base spending each historical period could have funded. Bars below the line failed at ' + fm(p.spend) + '.</p><div class="chart" id="c_years"></div></div></div>';
-  h += '<div class="card"><h3>Portfolio paths at ' + fm(p.spend) + '/yr (today\'s dollars)</h3><p class="sub">Percentiles across all historical periods. The first point is today\'s portfolio at your current age; each later point is the Jan 1 balance at that age (= Dec 31 of the year before).</p>' + legend([["var(--seq-1)", "10th–90th percentile"], ["var(--seq-2)", "25th–75th"], ["var(--seq-6)", "Median", 1]].concat(FLOW_LEGEND)) + '<div class="chart" id="c_pp"></div></div>';
-  h += '<details><summary>Table: every historical period</summary><div class="tw"><table><thead><tr><th>Start year</th><th>Max spending</th><th>Portfolio needed</th><th>Ending balance</th><th>Result</th></tr></thead><tbody>' +
-    r.ends.map(function (e) { return "<tr><td>" + e.year + "</td><td>" + fmFull(e.maxSpend) + "</td><td>" + fmFull(e.needP) + "</td><td>" + fmFull(e.end) + "</td><td>" + (e.failed >= 0 ? "Fails in year starting at age " + r.sc.age1[e.failed] : "OK") + "</td></tr>"; }).join("") + "</tbody></table></div></details>";
+  h += '<div class="card"><h3>Portfolio paths at ' + fm(p.spend) + '/yr (today\'s dollars)</h3><p class="sub">' + (r.w ? "Weighted percentiles" : "Percentiles") + ' across all historical periods. The first point is today\'s portfolio at your current age; each later point is the Jan 1 balance at that age (= Dec 31 of the year before).</p>' + legend([["var(--seq-1)", "10th–90th percentile"], ["var(--seq-2)", "25th–75th"], ["var(--seq-6)", "Median", 1]].concat(FLOW_LEGEND)) + '<div class="chart" id="c_pp"></div></div>';
+  h += '<details><summary>Table: every historical period</summary><div class="tw"><table><thead><tr><th>Start year</th><th>Max spending</th><th>Portfolio needed</th><th>Ending balance</th><th>Result</th>' + (r.w ? "<th>Weight</th>" : "") + '</tr></thead><tbody>' +
+    r.ends.map(function (e, i) { return "<tr><td>" + e.year + "</td><td>" + fmFull(e.maxSpend) + "</td><td>" + fmFull(e.needP) + "</td><td>" + fmFull(e.end) + "</td><td>" + (e.failed >= 0 ? "Fails in year starting at age " + r.sc.age1[e.failed] : "OK") + "</td>" + (r.w ? "<td>" + wx(r, i) + "</td>" : "") + "</tr>"; }).join("") + "</tbody></table></div></details>";
   out.innerHTML = h;
   // curve
   var L = r.sortedL, lo = Math.max(0, quant(L, 0.01) * 0.85), hi = quant(L, 0.99) * 1.1, xsv = [], ysv = [];
-  for (var i = 0; i <= 80; i++) { var v = lo + (hi - lo) * i / 80; xsv.push(v); var ok = 0; for (var j = 0; j < L.length; j++) if (L[j] >= v - 1e-6) ok++; ysv.push(ok / L.length); }
+  for (var i = 0; i <= 80; i++) {
+    var v = lo + (hi - lo) * i / 80; xsv.push(v); var ok = 0;
+    if (r.w) { for (var j = 0; j < r.n; j++) if (r.ends[j].maxSpend >= v - 1e-6) ok += r.w[j]; ysv.push(ok); }
+    else { for (j = 0; j < L.length; j++) if (L[j] >= v - 1e-6) ok++; ysv.push(ok / L.length); }
+  }
   chart(document.getElementById("c_curve"), { x: xsv, series: [{ y: ysv, color: "var(--seq-4)" }], yMin: 0, yMax: 1, yFmt: function (v) { return pc(v); }, xFmt: fm,
     xTicks: niceTicks(lo, hi, 5), vlines: [{ x: p.spend, label: "your " + fm(p.spend) }], hlines: [{ y: p.tgt, label: "target " + pc(p.tgt) }],
     tipRows: function (i) { return "<b>" + fmFull(xsv[i]) + "/yr</b><br>success " + pc(ysv[i], 1); } });
   var yrs = r.ends.map(function (e) { return e.year; }), ms = r.ends.map(function (e) { return e.maxSpend; });
   chart(document.getElementById("c_years"), { x: yrs, bars: true, series: [{ y: ms }], hlines: [{ y: p.spend, label: fm(p.spend) }],
     barColor: function (i) { return ms[i] < p.spend ? "var(--series-2)" : "var(--seq-4)"; },
-    tipRows: function (i) { return "<b>Start " + yrs[i] + "</b><br>max spending " + fmFull(ms[i]) + "<br>portfolio needed " + fmFull(r.ends[i].needP); } });
-  var ages = [r.sc.age1[0]].concat(r.sc.age1.map(function (a) { return a + 1; })), q = function (qq) { return ages.map(function (_, k) { return k === 0 ? p.p0 : quant(r.paths.map(function (pp) { return pp[k - 1]; }), qq); }); };
+    tipRows: function (i) { return "<b>Start " + yrs[i] + "</b><br>max spending " + fmFull(ms[i]) + "<br>portfolio needed " + fmFull(r.ends[i].needP) + (r.w ? "<br>weight " + wx(r, i) : ""); } });
+  var ages = [r.sc.age1[0]].concat(r.sc.age1.map(function (a) { return a + 1; })), q = function (qq) { return ages.map(function (_, k) { if (k === 0) return p.p0; var col = r.paths.map(function (pp) { return pp[k - 1]; }); return r.w ? wquant(col, r.w, qq) : quant(col, qq); }); };
   var q10 = q(.1), q25 = q(.25), q50 = q(.5), q75 = q(.75), q90 = q(.9);
   var fi = flowInfo(r.sc.dep, r.sc.lumpA, r.sc.age1[0], p.p0);
   var retAgeV = r.sc.firstRet > 0 ? [{ x: r.sc.age1[r.sc.firstRet], label: "retire" }] : [];
@@ -874,7 +1004,7 @@ function renderSim() {
   var S0 = res[modes[0]];
   var fiNote = "First-year income = income at age " + ST[modes[0]].fiAge + ", the first retirement year whose base spending is not turned off (e.g. −100%) by spending changes" + (ST[modes[0]].fi > 0 ? "; the " + ST[modes[0]].fi + " retirement year(s) before it are left out of this analysis" : "") + ".";
   var h = '<p class="note">' + S0.n.toLocaleString() + " simulated lives, " + S0.R + " retirement years each (ages " + S0.ages[0] + "–" + S0.ages[S0.R - 1] + "). Income = total spending including Social Security, in today's dollars. Returns: " +
-    (p.rm === "block" ? "random " + p.bl + "-year historical blocks spliced together" : "one random whole historical period" + (p.wrap ? " (wrapping past the end of the data)" : "")) + ". Each year the guardrail test backtests the remaining plan over every historical period.</p><p class=\"note\">" + ageNote() + "</p>";
+    (p.rm === "block" ? "random " + p.bl + "-year historical blocks spliced together" : "one random whole historical period" + (p.wrap ? " (wrapping past the end of the data)" : "")) + ". Each year the guardrail test backtests the remaining plan over every historical period.</p><p class=\"note\">" + ageNote(S0.tilt) + "</p>";
   // summary table across modes
   var rowsT = [
     ["First-year income (median), age " + ST[modes[0]].fiAge, function (m) { return fm(quant(ST[m].base, .5)); }],
@@ -926,7 +1056,7 @@ function renderSim() {
       tipRows: function (i) { return "<b>" + (bx[i] === 100 ? "100% (never below first-year income)" : bx[i] + "–" + (bx[i] + 5) + "%") + "</b><br>" + pc(bc[i], 1) + " of lives"; } });
     // example life
     var dWhen = state.dt === "begin" ? " (Jan 1)" : " (Dec 31)";
-    var penN = Math.max(0, Math.round(num("rpy"))), penV = num("rp"), penTag = function (k) { return penV && k < penN ? " (" + (penV > 0 ? "+" : "−") + Math.abs(penV) + " pts)" : ""; };
+    var penN = Math.max(0, Math.round(num("rpy"))), penV = num("rp"), penTag = function (k) { return k >= penN ? "" : state.rpm === "tilt" ? " (weighted)" : penV ? " (" + (penV > 0 ? "+" : "−") + Math.abs(penV) + " pts)" : ""; };
     var pi = Math.min(Math.max(1, num("pi") || 1), S.n) - 1, R = S.R, inc = [], prt = [p.p0], dots = [], rows = [];
     for (var k = 0; k < F; k++) {
       var pp = S.prePort[pi * F + k]; inc.push(NaN); prt.push(pp);
@@ -963,6 +1093,7 @@ function renderAbout() {
   "<p><b>Deposit and withdrawal timing</b> (<code>dt</code>, <code>wt</code>). Each year's whole deposit or withdrawal happens on one day: Jan 1, before the year's return, or Dec 31, after it. Social Security and lump sums move with that year's deposit (before retirement) or withdrawal (in retirement). The defaults are the most conservative: deposits on Dec 31 earn no return in the year they are made, and withdrawals on Jan 1 forgo that year's return. Real deposits and withdrawals spread through the year fall between the two. Guardrail checks always happen on Jan 1, before that year's withdrawal. In tables, \"Dec 31 portfolio\" is after that year's return and any Dec 31 flow. The planner's \"Fails in year starting at age X\" means that year's withdrawal could not be covered.</p>" +
   "<p><b>Deposits</b> (<code>c</code>, <code>cg</code>, <code>dsch</code>). Before retirement, each year's deposit is the base deposit <code>c</code>, grown by <code>cg</code> real per year, unless the deposit schedule covers that year. A schedule entry replaces the base deposit with exactly the amount given, in today's dollars, with no growth. <code>45-48:20000</code> covers ages 45, 46 and 47. <code>48:40000</code> covers age 48 until retirement. <code>52-53:0</code> skips the year starting at age 52. <code>45-55:10000&gt;40000</code> ramps linearly from 10,000 at 45 to 37,000 at 54; it excludes age 55. At 55, the base deposit resumes if still before retirement and no other entry applies. When entries overlap, the later one wins. To use only the schedule, set <code>c</code> to 0. Portfolio charts show each year's deposit plus lump sums as a bar at the bottom, on its own scale; outflows are red. The dashed line is the money put in so far: today's portfolio plus all deposits and lump sums to date. The gap between it and the portfolio is growth, or, after retirement, growth minus withdrawals.</p>" +
   "<p><b>Real return penalty</b> (<code>rp</code>, <code>rpy</code>). In each of the first N plan years, counted from today, the penalty is added to the portfolio's real return after the fee: a 1% real year with a −0.75 penalty becomes 0.25%. The penalty is treated as your expectation, so it applies everywhere: the Planner backtest, the simulated returns, the starting spending level and every guardrail test, which assumes the penalty for whatever penalty years remain. Set it to 0 to turn it off.</p>" +
+    "<p><b>Weighted sampling</b> (<code>rpm</code>, <code>rpt</code>). An alternative to the flat penalty. A flat penalty makes every year a bit worse but never makes a crash more likely; historically, weak decades came from more bad years. With weighted sampling, each candidate in the first N plan years (a historical year, block or whole period) gets weight ∝ exp(λ·X), where X is its total real stock log return (ln of 1 + the S&amp;P real return, summed) over the penalty years it covers. λ is solved so the weighted average real stock return over those years equals the target, as a geometric (compound) annual rate. Whole years are drawn, so bonds and cash keep their historical moves alongside stocks. Like the flat penalty it applies everywhere: simulated returns are drawn with these weights, and Planner and guardrail success rates are weighted shares of the historical periods, using the penalty years that remain from that test's year. Later years use plain history. The 5% default is the median next-decade real stock return after trailing 10-year returns of 11% or more (1871–2025 data: 25th–75th percentile about 1.8–7.7%), close to today's trailing return; that evidence rests on about five independent episodes, so 2.4% (about the 25th percentile) is a reasonable stress test.</p>" +
   "<p><b>Partial years.</b> Put amounts for part of a year in one of two places. A one-year spending change (e.g. <code>64-65:6000</code>) is counted as spending in income charts and tables. A lump sum (e.g. <code>64:-6000</code>) only changes the portfolio.</p>" +
   "<p><b>Quarterly runs.</b> The model always starts with a full calendar year, so true up to the coming Jan 1 at each check:</p><ol>" +
   "<li>Person 1 and 2 age = age on the coming Jan 1.</li>" +
